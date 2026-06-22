@@ -1,0 +1,203 @@
+{% extends "base.html" %}
+{% block title %}市场总览 — 情绪分析平台{% endblock %}
+{% block header %}📊 市场情绪总览 · {{ overview.date }}{% endblock %}
+
+{% block content %}
+
+<!-- Metric Cards Row -->
+<div class="metrics-row">
+    <div class="metric-card">
+        <div class="metric-label">市场情绪温度计</div>
+        <div class="metric-value text-orange">{{ overview.sentiment_temp }}</div>
+        <div class="metric-sub">范围 [-100, 100]</div>
+    </div>
+    <div class="metric-card">
+        <div class="metric-label">主线数量</div>
+        <div class="metric-value text-blue">{{ overview.mainline_count }} 条</div>
+        <div class="metric-sub">AI自动识别</div>
+    </div>
+    <div class="metric-card">
+        <div class="metric-label">情绪偏度</div>
+        <div class="metric-value text-green">{{ overview.sentiment_skew }}</div>
+        <div class="metric-sub">看多/看空不对称</div>
+    </div>
+    <div class="metric-card">
+        <div class="metric-label">分歧指数</div>
+        <div class="metric-value text-purple">{{ overview.divergence_index }}</div>
+        <div class="metric-sub">机构-散户分歧均值</div>
+    </div>
+    <div class="metric-card">
+        <div class="metric-label">传播活跃度</div>
+        <div class="metric-value text-teal" style="color:var(--accent-teal)">{{ overview.propagation_activity }}</div>
+        <div class="metric-sub">GAT边权重均值</div>
+    </div>
+</div>
+
+<!-- Mainlines -->
+<div class="card" style="margin-bottom: 24px;">
+    <div class="card-header">
+        🔥 今日主线（AI自动识别）
+        <span class="sub">基于GAT嵌入聚类 + 情绪强度排序</span>
+    </div>
+    <div class="mainline-list">
+        {% for ml in mainlines %}
+        <div class="mainline-card rank-{{ ml.rank }}">
+            <div class="ml-header">
+                <span class="ml-rank">#{{ ml.rank }}</span>
+                <span class="ml-name">
+                    <a href="/quant/sector/{{ ml.sector_code }}" style="color:inherit;text-decoration:none;">{{ ml.name }}</a>
+                </span>
+                <span class="badge {% if ml.trend_class == 'up' %}badge-up{% elif ml.trend_class == 'down' %}badge-down{% else %}badge-steady{% endif %}">
+                    {{ ml.trend }}
+                </span>
+                <span style="margin-left:auto;display:flex;align-items:center;gap:8px;">
+                    强度：
+                    <span class="strength-bar"><span class="fill" style="width:{{ ml.strength }}%;"></span></span>
+                    {{ ml.strength }}
+                </span>
+            </div>
+            <div class="ml-logic">💡 核心逻辑：{{ ml.logic }}</div>
+            <div class="ml-stocks">
+                🏆 龙头：<span>{{ ml.leaders | join(' · ') }}</span><br>
+                关联股：{{ ml.stocks[:4] | join(' · ') }}
+                {% if ml.stocks|length > 4 %}
+                <span> [+{{ ml.stocks|length - 4 }}只]</span>
+                {% endif %}
+            </div>
+            <div class="ml-sources">
+                情绪来源：研报 {{ ml.research_count }} 篇 · 股吧帖 {{ ml.post_count }} 条
+            </div>
+        </div>
+        {% endfor %}
+    </div>
+</div>
+
+<!-- Bottom 2 columns: Sector Heatmap + IRD Rank -->
+<div class="two-col" style="margin-bottom: 24px;">
+    <!-- Sector Heat Treemap -->
+    <div class="card">
+        <div class="card-header">📊 板块情绪热力图</div>
+        <div class="chart-box" id="treemap-chart"></div>
+    </div>
+
+    <!-- IRD Top 5 -->
+    <div class="card">
+        <div class="card-header">⚡ 机构 vs 散户 分歧 Top-5</div>
+        <table class="data-table" style="margin-top:8px;">
+            <thead>
+                <tr><th>排名</th><th>板块</th><th>分歧度 (IRD)</th><th>解读</th></tr>
+            </thead>
+            <tbody>
+                {% for s in ird_top5 %}
+                <tr>
+                    <td>{{ loop.index }}</td>
+                    <td><a href="/quant/sector/{{ s.code }}">{{ s.name }}</a></td>
+                    <td>
+                        <span class="heat-bar" style="width:{{ s.ird * 80 }}px;"></span>
+                        {{ "%.2f"|format(s.ird) }}
+                    </td>
+                    <td style="font-size:12px;color:var(--text-secondary);">
+                        {% if s.ird > 0.6 %}机构与散户严重偏离{% elif s.ird > 0.4 %}分歧偏高{% else %}分歧可控{% endif %}
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<!-- Embedding Scatter -->
+<div class="card" style="margin-bottom:24px;">
+    <div class="card-header">🌌 情绪空间散点图 <span class="sub">GAT 128维嵌入 → PCA 2D投影，同色=同情绪群落</span></div>
+    <div class="chart-box" id="scatter-chart" style="min-height:400px;"></div>
+</div>
+
+<!-- Quick Links: Sector Heat Table -->
+<div class="card">
+    <div class="card-header">📋 板块热度总览 <span class="sub"><a href="/quant/sector" style="color:var(--accent-blue);">查看全部 →</a></span></div>
+    <table class="data-table">
+        <thead>
+            <tr>
+                <th>排名</th><th>板块</th><th>热度分</th><th>情绪动量</th><th>IRD</th><th>热度</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for s in sector_list[:10] %}
+            <tr>
+                <td>{{ s.rank }}</td>
+                <td><a href="/quant/sector/{{ s.code }}">{{ s.name }}</a></td>
+                <td>{{ "%.2f"|format(s.heat_score) }}</td>
+                <td class="{% if s.sentiment_momentum > 0 %}text-green{% else %}text-red{% endif %}">
+                    {{ "%+.1f"|format(s.sentiment_momentum) }}
+                    {{ "↑" if s.sentiment_momentum > 5 else ("↓" if s.sentiment_momentum < -5 else "→") }}
+                </td>
+                <td>{{ "%.2f"|format(s.ird) }}</td>
+                <td>
+                    <span class="heat-bar" style="width:{{ s.heat_score * 100 }}px;"></span>
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+
+{% endblock %}
+
+{% block scripts %}
+<script>
+// ── Sector Heat Treemap ──
+(function() {
+    var dom = document.getElementById('treemap-chart');
+    var chart = echarts.init(dom);
+    var data = [
+        {% for s in sector_list %}
+        { name: '{{ s.name }}', value: {{ "%.4f"|format(s.heat_score * 100 + 10) }}, code: '{{ s.code }}' },
+        {% endfor %}
+    ];
+    chart.setOption({
+        tooltip: { formatter: function(p) { return p.name + '<br/>热度: ' + (p.value - 10).toFixed(1); }},
+        series: [{
+            type: 'treemap', roam: false, width: '100%', height: '100%',
+            data: data,
+            label: { show: true, formatter: function(p) { return p.name + '\n' + (p.value-10).toFixed(1); }, fontSize: 12, color: '#e8eaed' },
+            itemStyle: { borderColor: '#0f1117', borderWidth: 2 },
+            levels: [{ colorMapping: { min: 20, max: 105, color: ['#1a3a2a', '#2d6a3f', '#52b788', '#74c69d', '#95d5b2'] }}]
+        }]
+    });
+    chart.on('click', function(p) { if (p.data && p.data.code) { location.href = '/quant/sector/' + p.data.code; }});
+    window.addEventListener('resize', function() { chart.resize(); });
+})();
+
+// ── Embedding Scatter ──
+(function() {
+    var dom = document.getElementById('scatter-chart');
+    var chart = echarts.init(dom);
+    var colors = ['#4a9eff', '#34d399', '#a78bfa', '#fb923c', '#f87171', '#2dd4bf'];
+    var series = [];
+    {% for cluster in embedding.clusters %}
+    series.push({
+        name: '{{ cluster.sector }}',
+        type: 'scatter',
+        data: [
+            {% for p in cluster.points %}
+            [{{ p.x }}, {{ p.y }}, '{{ p.name }}', '{{ p.code }}'],
+            {% endfor %}
+        ],
+        symbolSize: 10,
+        itemStyle: { color: colors[{{ loop.index0 }} % colors.length], opacity: 0.85 },
+        emphasis: { scale: 1.8 }
+    });
+    {% endfor %}
+    chart.setOption({
+        tooltip: { formatter: function(p) { return '<b>' + p.data[2] + '</b><br/>' + p.seriesName + '<br/>(' + p.data[0].toFixed(2) + ', ' + p.data[1].toFixed(2) + ')'; }},
+        grid: { top: 10, right: 20, bottom: 30, left: 40 },
+        xAxis: { type: 'value', splitLine: { lineStyle: {color: '#2a2d3a'} }, axisLabel: {color: '#9aa0a6'}, name: 'PC1', nameTextStyle: {color: '#9aa0a6'} },
+        yAxis: { type: 'value', splitLine: { lineStyle: {color: '#2a2d3a'} }, axisLabel: {color: '#9aa0a6'}, name: 'PC2', nameTextStyle: {color: '#9aa0a6'} },
+        legend: { bottom: 0, textStyle: {color: '#9aa0a6', fontSize: 12} },
+        series: series
+    });
+    chart.on('click', function(p) { if (p.data && p.data[3]) { location.href = '/quant/stock/' + p.data[3]; }});
+    window.addEventListener('resize', function() { chart.resize(); });
+})();
+</script>
+{% endblock %}

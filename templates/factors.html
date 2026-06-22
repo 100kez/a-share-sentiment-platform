@@ -1,0 +1,136 @@
+{% extends "base.html" %}
+{% block title %}因子实验室{% endblock %}
+{% block header %}🧪 因子实验室{% endblock %}
+
+{% block extra_head %}
+<style>
+    .factor-card {
+        background: var(--bg-card);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        padding: 20px;
+        cursor: pointer;
+        transition: all 0.2s;
+    }
+    .factor-card:hover { border-color: var(--accent-blue); background: var(--bg-hover); }
+    .factor-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+        gap: 16px;
+        margin-bottom: 24px;
+    }
+    .factor-name { font-size: 15px; font-weight: 600; margin-bottom: 6px; }
+    .factor-desc { font-size: 13px; color: var(--text-secondary); margin-bottom: 12px; line-height: 1.5; }
+    .factor-metrics { display: flex; gap: 24px; font-size: 13px; }
+    .factor-metrics .fm-label { font-size: 11px; color: var(--text-muted); }
+    .factor-metrics .fm-value { font-weight: 600; }
+</style>
+{% endblock %}
+
+{% block content %}
+
+<div style="font-size:13px;color:var(--text-muted);margin-bottom:20px;">
+    📐 情绪因子库 — 每个因子均可导出验证IC/IR，用于量化策略回测。<br>
+    💡 后续将开放：自定义因子组合 · IC序列对比 · 因子相关性矩阵 · 一键导出CSV
+</div>
+
+<div class="factor-grid">
+    {% for f in factors %}
+    <div class="factor-card" onclick="loadFactorData('{{ f.id }}')">
+        <div class="factor-name">{{ f.name }}</div>
+        <div class="factor-desc">{{ f.desc }}</div>
+        <div class="factor-metrics">
+            <div>
+                <div class="fm-label">IC均值</div>
+                <div class="fm-value text-secondary">{{ "%.3f"|format(f.ic_mean) }}</div>
+            </div>
+            <div>
+                <div class="fm-label">IC_IR</div>
+                <div class="fm-value text-{{ 'green' if f.ic_ir > 0.5 else 'orange' }}">{{ "%.2f"|format(f.ic_ir) }}</div>
+            </div>
+            <div>
+                <div class="fm-label">更新频率</div>
+                <div class="fm-value" style="color:var(--text-secondary);">{{ f.update_freq }}</div>
+            </div>
+        </div>
+        <div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--border);">
+            <div class="chart-box" id="chart-{{ f.id }}" style="min-height:80px;"></div>
+        </div>
+    </div>
+    {% endfor %}
+</div>
+
+<!-- Factor Detail Modal -->
+<div id="factor-modal" style="display:none;position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.7);z-index:1000;justify-content:center;align-items:center;">
+    <div style="background:var(--bg-card);border:1px solid var(--border);border-radius:12px;padding:24px;width:800px;max-height:80vh;overflow-y:auto;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;">
+            <h2 id="modal-title" style="font-size:18px;"></h2>
+            <button onclick="closeModal()" style="background:none;border:none;color:var(--text-primary);cursor:pointer;font-size:20px;">✕</button>
+        </div>
+        <div class="chart-box" id="factor-chart" style="min-height:300px;"></div>
+        <div style="margin-top:16px;font-size:12px;color:var(--text-muted);">
+            💡 点击数据点可查看当日因子值 · 拖拽选择时间区间 · 后续支持多因子叠加对比
+        </div>
+    </div>
+</div>
+
+{% endblock %}
+
+{% block scripts %}
+<script>
+// ── Factor mini charts ──
+(function() {
+    {% for f in factors %}
+    (function() {
+        var dom = document.getElementById('chart-{{ f.id }}');
+        if (!dom) return;
+        var chart = echarts.init(dom);
+        // Generate tiny sparkline
+        var data = [];
+        var val = {{ f.ic_mean }};
+        for (var i = 0; i < 200; i++) { val += (Math.random() - 0.5) * 0.015; data.push(val); }
+        chart.setOption({
+            grid: { top: 0, right: 0, bottom: 0, left: 0 },
+            xAxis: { show: false, data: data.map(function(_,i){return i;}) },
+            yAxis: { show: false, min: -0.1, max: 0.15 },
+            series: [{ type: 'line', data: data, symbol: 'none', lineStyle: {color: '#34d399', width: 1.5},
+                       areaStyle: {color: 'rgba(52,211,153,0.1)'} }]
+        });
+    })();
+    {% endfor %}
+})();
+
+// ── Factor modal ──
+var modalChart = null;
+function loadFactorData(factorId) {
+    document.getElementById('factor-modal').style.display = 'flex';
+    fetch('/quant/api/v1/factors/' + factorId + '/data')
+        .then(function(r) { return r.json(); })
+        .then(function(d) {
+            document.getElementById('modal-title').textContent = d.factor.name + ' — IC序列';
+            var dom = document.getElementById('factor-chart');
+            if (modalChart) modalChart.dispose();
+            modalChart = echarts.init(dom);
+            modalChart.setOption({
+                tooltip: { trigger: 'axis', formatter: function(p) { return p[0].axisValue + '<br/>因子值: ' + p[0].data.toFixed(4); }},
+                grid: { top: 10, right: 50, bottom: 30, left: 50 },
+                xAxis: { type: 'category', data: d.dates, axisLabel: {color:'#9aa0a6', interval: 30, rotate:30}, splitLine: {show:false} },
+                yAxis: [
+                    { type: 'value', name: '因子值', nameTextStyle: {color:'#4a9eff'}, axisLabel: {color:'#9aa0a6'}, splitLine: {lineStyle:{color:'#2a2d3a'}} },
+                    { type: 'value', name: '累积收益', nameTextStyle: {color:'#34d399'}, axisLabel: {color:'#9aa0a6'}, splitLine: {show:false} }
+                ],
+                series: [
+                    { name: '因子值', type: 'bar', data: d.values, itemStyle: {color: '#4a9eff', opacity: 0.6}, symbol: 'none' },
+                    { name: '累积收益', type: 'line', yAxisIndex: 1, data: d.cumulative_return, lineStyle: {color:'#34d399',width:2}, itemStyle: {color:'#34d399'}, symbol: 'none' },
+                ]
+            });
+        });
+}
+function closeModal() {
+    document.getElementById('factor-modal').style.display = 'none';
+}
+document.getElementById('factor-modal').addEventListener('click', function(e) {
+    if (e.target === this) closeModal();
+});
+</script>
+{% endblock %}

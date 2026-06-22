@@ -1,0 +1,117 @@
+{% extends "base.html" %}
+{% block title %}{{ sector.name }} — 板块分析{% endblock %}
+{% block header %}📂 板块分析 › {{ sector.name }}{% endblock %}
+
+{% block content %}
+
+<!-- KPI Cards -->
+<div class="metrics-row" style="grid-template-columns: repeat(3, 1fr);">
+    <div class="metric-card">
+        <div class="metric-label">板块热度</div>
+        <div class="metric-value text-orange">{{ "%.2f"|format(sector.heat_score) }}</div>
+        <div class="metric-sub">排名 {{ sector.heat_rank }}/10</div>
+    </div>
+    <div class="metric-card">
+        <div class="metric-label">情绪动量</div>
+        <div class="metric-value {% if sector.sentiment_momentum > 0 %}text-green{% else %}text-red{% endif %}">
+            {{ "%+.1f"|format(sector.sentiment_momentum) }}
+        </div>
+        <div class="metric-sub">
+            {{ "↑ 改善" if sector.sentiment_momentum > 5 else ("↓ 恶化" if sector.sentiment_momentum < -5 else "→ 持平") }}
+            排名 {{ sector.momentum_rank }}/10
+        </div>
+    </div>
+    <div class="metric-card">
+        <div class="metric-label">机构-散户分歧 (IRD)</div>
+        <div class="metric-value text-purple">{{ "%.2f"|format(sector.ird) }}</div>
+        <div class="metric-sub">{% if sector.ird > 0.5 %}分歧偏高{% elif sector.ird > 0.3 %}分歧中等{% else %}分歧较低{% endif %}</div>
+    </div>
+</div>
+
+<!-- Sentiment History Chart -->
+<div class="card" style="margin-bottom:24px;">
+    <div class="card-header">📈 板块情绪走势图（近60日）</div>
+    <div class="chart-box" id="sentiment-chart"></div>
+</div>
+
+<!-- Two column: Stock Matrix + Keywords -->
+<div class="two-col" style="margin-bottom:24px;">
+    <!-- Stock Matrix -->
+    <div class="card">
+        <div class="card-header">📋 板块内个股情绪矩阵</div>
+        <table class="data-table">
+            <thead>
+                <tr><th>股票</th><th>热度</th><th>机构情绪</th><th>散户情绪</th><th>分歧</th><th>龙头分</th><th>趋势</th></tr>
+            </thead>
+            <tbody>
+                {% for s in sector.stock_matrix %}
+                <tr>
+                    <td><a href="/quant/stock/{{ s.code }}">{{ s.name }}</a></td>
+                    <td><span class="heat-bar" style="width:{{ s.heat * 60 }}px;"></span> {{ "%.2f"|format(s.heat) }}</td>
+                    <td>{{ "%+.2f"|format(s.inst_sentiment) }}</td>
+                    <td>{{ "%+.2f"|format(s.retail_sentiment) }}</td>
+                    <td class="{% if s.divergence > 0.2 %}text-orange{% endif %}">{{ "%+.2f"|format(s.divergence) }}</td>
+                    <td><b>{{ "%.0f"|format(s.leader_score) }}</b></td>
+                    <td class="{% if s.trend == '↑' %}text-green{% elif s.trend == '↓' %}text-red{% endif %}">{{ s.trend }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+
+    <!-- Keywords -->
+    <div class="card">
+        <div class="card-header">🏷️ 情绪关键词云</div>
+        <div style="padding:12px;">
+            {% for kw in sector.keywords %}
+            <span class="kw-tag" style="font-size:{{ [12,14,16,18,20]|random }}px; margin:6px;">{{ kw }}</span>
+            {% endfor %}
+        </div>
+        <div style="margin-top:20px; padding:12px; background:var(--bg-primary); border-radius:var(--radius);">
+            <div style="font-size:12px; color:var(--text-muted); margin-bottom:8px;">板块描述</div>
+            <div style="font-size:13px; color:var(--text-secondary);">{{ sector.desc }}</div>
+        </div>
+    </div>
+</div>
+
+<!-- Back link -->
+<div style="margin-top:8px;">
+    <a href="/quant/sector" style="color:var(--accent-blue); font-size:13px;">← 返回板块列表</a>
+</div>
+
+{% endblock %}
+
+{% block scripts %}
+<script>
+// ── Sentiment History Chart ──
+(function() {
+    var dom = document.getElementById('sentiment-chart');
+    var chart = echarts.init(dom);
+    var dates = [{% for h in sector.sentiment_history %}'{{ h.date }}'{% if not loop.last %},{% endif %}{% endfor %}];
+    var inst = [{% for h in sector.sentiment_history %}{{ h.inst_sentiment }}{% if not loop.last %},{% endif %}{% endfor %}];
+    var retail = [{% for h in sector.sentiment_history %}{{ h.retail_sentiment }}{% if not loop.last %},{% endif %}{% endfor %}];
+    // Divergence band
+    var upper = inst.map(function(v, i) { return Math.max(v, retail[i]); });
+    var lower = inst.map(function(v, i) { return Math.min(v, retail[i]); });
+
+    chart.setOption({
+        tooltip: { trigger: 'axis' },
+        legend: { data: ['机构情绪', '散户情绪'], textStyle: {color: '#9aa0a6'}, bottom: 0 },
+        grid: { top: 10, right: 20, bottom: 30, left: 40 },
+        xAxis: { type: 'category', data: dates, axisLabel: { color: '#9aa0a6', interval: 9, rotate: 30 }, splitLine: { show: false }},
+        yAxis: { type: 'value', min: -1, max: 1, axisLabel: { color: '#9aa0a6' }, splitLine: { lineStyle: {color: '#2a2d3a'} }},
+        series: [
+            { name: '分歧区间', type: 'line', data: upper, lineStyle: {opacity:0}, itemStyle: {opacity:0}, symbol: 'none',
+              areaStyle: { color: '#a78bfa', opacity: 0.08 }, stack: 'band', silent: true },
+            { name: '分歧区间', type: 'line', data: lower, lineStyle: {opacity:0}, itemStyle: {opacity:0}, symbol: 'none',
+              areaStyle: { color: '#0f1117', opacity: 1 }, stack: 'band', silent: true },
+            { name: '机构情绪', type: 'line', data: inst, smooth: true, lineStyle: {color: '#4a9eff', width: 2},
+              itemStyle: {color: '#4a9eff'}, symbol: 'none' },
+            { name: '散户情绪', type: 'line', data: retail, smooth: true, lineStyle: {color: '#f87171', width: 2},
+              itemStyle: {color: '#f87171'}, symbol: 'none' },
+        ]
+    });
+    window.addEventListener('resize', function() { chart.resize(); });
+})();
+</script>
+{% endblock %}

@@ -1,0 +1,212 @@
+{% extends "base.html" %}
+{% block title %}{{ stock.name }} — 个股透视{% endblock %}
+{% block header %}📈 个股透视 › {{ stock.code }} {{ stock.name }}{% endblock %}
+
+{% block content %}
+
+<!-- KPI Cards -->
+<div class="metrics-row" style="grid-template-columns: repeat(3, 1fr);">
+    <div class="metric-card">
+        <div class="metric-label">情绪综合分</div>
+        <div class="metric-value text-blue">{{ "%.0f"|format(stock.composite_score) }}</div>
+        <div class="metric-sub">{{ stock.sector }} 排名 {{ stock.sector_rank }}</div>
+    </div>
+    <div class="metric-card">
+        <div class="metric-label">情绪动量</div>
+        <div class="metric-value {% if stock.sentiment_momentum > 0 %}text-green{% else %}text-red{% endif %}">
+            {{ "%+.1f"|format(stock.sentiment_momentum) }}
+        </div>
+        <div class="metric-sub">{{ stock.momentum_streak }}</div>
+    </div>
+    <div class="metric-card">
+        <div class="metric-label">机构-散户分歧</div>
+        <div class="metric-value text-purple">{{ "%.2f"|format(stock.ird) }}</div>
+        <div class="metric-sub">{{ stock.ird_note }}</div>
+    </div>
+</div>
+
+<!-- Two column: Sentiment vs Price + Sources -->
+<div class="two-col-wide" style="margin-bottom:24px;">
+    <div class="card">
+        <div class="card-header">📊 情绪 vs 股价（60日双轴图）</div>
+        <div class="chart-box" id="dual-axis-chart"></div>
+        <div style="margin-top:12px; font-size:12px; color:var(--text-muted);">
+            关键标注：
+            {% for ev in stock.key_events %}
+            <span style="margin-right:16px;">
+                · {{ ev.date }}：{{ ev.desc }}
+                <span class="{% if ev.impact == 'positive' %}text-green{% else %}text-red{% endif %}">
+                    {{ '↑' if ev.impact == 'positive' else '↓' }}
+                </span>
+            </span>
+            {% endfor %}
+        </div>
+    </div>
+    <div>
+        <div class="card" style="margin-bottom:16px;">
+            <div class="card-header">📰 情绪来源构成</div>
+            <div style="padding:12px;">
+                <div style="margin-bottom:8px;">📝 研报：{{ stock.sentiment_sources.research }} 篇</div>
+                <div style="margin-bottom:8px;">💬 股吧：{{ stock.sentiment_sources.guba }} 帖</div>
+                <div style="margin-bottom:8px;">📢 新闻：{{ stock.sentiment_sources.news }} 条</div>
+            </div>
+        </div>
+        <div class="card">
+            <div class="card-header">🏷️ 情绪关键词</div>
+            <div style="padding:12px;">
+                {% for kw in stock.keywords %}
+                <span class="kw-tag">{{ kw }}</span>
+                {% endfor %}
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Ego Network -->
+<div class="card" style="margin-bottom:24px;">
+    <div class="card-header">🔗 情绪关联网络 <span class="sub">GAT 1-hop ego-network · 边方向=情绪传导方向 · 粗细=Attention权重</span></div>
+    <div id="ego-network" style="width:100%;height:450px;"></div>
+</div>
+
+<!-- Research Timeline -->
+<div class="card">
+    <div class="card-header">📋 研报情绪历史 <span class="sub">来自LLM结构化提取</span></div>
+    <table class="data-table">
+        <thead>
+            <tr><th>日期</th><th>券商</th><th>分析师</th><th>基本面预期</th><th>评级动量</th><th>短期观点</th><th>长期观点</th><th>风险</th></tr>
+        </thead>
+        <tbody>
+            {% for r in stock.research_timeline %}
+            <tr>
+                <td>{{ r.date }}</td>
+                <td>{{ r.broker }}</td>
+                <td>{{ r.analyst }}</td>
+                <td class="{% if r.fundamental_expectation > 0.6 %}text-green{% endif %}">{{ "%+.2f"|format(r.fundamental_expectation) }}</td>
+                <td>{{ "%+.2f"|format(r.rating_momentum) }}</td>
+                <td>{{ "%+.2f"|format(r.short_term_view) }}</td>
+                <td class="{% if r.long_term_view > 0.7 %}text-green{% endif %}">{{ "%+.2f"|format(r.long_term_view) }}</td>
+                <td class="{% if r.risk_alertness < -0.1 %}text-green{% else %}text-red{% endif %}">{{ "%+.2f"|format(r.risk_alertness) }}</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+
+<div style="margin-top:8px;">
+    <a href="/quant/stock" style="color:var(--accent-blue); font-size:13px;">← 返回个股搜索</a>
+</div>
+
+{% endblock %}
+
+{% block scripts %}
+<script>
+// ── Dual Axis Chart ──
+(function() {
+    var dom = document.getElementById('dual-axis-chart');
+    var chart = echarts.init(dom);
+    var dates = [{% for h in stock.price_history %}'{{ h.date }}'{% if not loop.last %},{% endif %}{% endfor %}];
+    var prices = [{% for h in stock.price_history %}{{ h.close }}{% if not loop.last %},{% endif %}{% endfor %}];
+    var sentiments = [{% for h in stock.price_history %}{{ h.sentiment }}{% if not loop.last %},{% endif %}{% endfor %}];
+
+    chart.setOption({
+        tooltip: { trigger: 'axis' },
+        legend: { data: ['股价', '情绪'], textStyle: {color:'#9aa0a6'}, bottom: 0 },
+        grid: { top: 10, right: 50, bottom: 30, left: 50 },
+        xAxis: { type: 'category', data: dates, axisLabel: { color:'#9aa0a6', interval: 9, rotate:30 }, splitLine: {show:false} },
+        yAxis: [
+            { type: 'value', name: '股价', nameTextStyle: {color:'#34d399'}, axisLabel: {color:'#9aa0a6'}, splitLine: {lineStyle:{color:'#2a2d3a'}} },
+            { type: 'value', name: '情绪', min: -1, max: 1, nameTextStyle: {color:'#4a9eff'}, axisLabel: {color:'#9aa0a6'}, splitLine: {show:false} }
+        ],
+        series: [
+            { name: '股价', type: 'line', data: prices, smooth: true, lineStyle: {color:'#34d399',width:2}, itemStyle: {color:'#34d399'}, symbol: 'none' },
+            { name: '情绪', type: 'line', yAxisIndex: 1, data: sentiments, smooth: true, lineStyle: {color:'#4a9eff',width:2}, itemStyle: {color:'#4a9eff'}, symbol: 'none' },
+        ]
+    });
+    window.addEventListener('resize', function() { chart.resize(); });
+})();
+
+// ── Ego Network (D3 force) ──
+(function() {
+    var nodes = [
+        {% for n in stock.ego_network.nodes %}
+        { id: '{{ n.code }}', name: '{{ n.name }}', heat: {{ n.heat }}, sentiment: {{ n.sentiment }}, isCenter: {{ 'true' if n.is_center else 'false' }} },
+        {% endfor %}
+    ];
+    var edges = [
+        {% for e in stock.ego_network.edges %}
+        { source: '{{ e.source }}', target: '{{ e.target }}', attention: {{ e.attention }}, direction: '{{ e.direction }}', type: '{{ e.edge_type }}' },
+        {% endfor %}
+    ];
+
+    var container = document.getElementById('ego-network');
+    var width = container.clientWidth;
+    var height = 450;
+
+    var svg = d3.select('#ego-network').append('svg')
+        .attr('width', width).attr('height', height);
+    var g = svg.append('g');
+
+    // Zoom
+    svg.call(d3.zoom().scaleExtent([0.3, 3]).on('zoom', function(e) { g.attr('transform', e.transform); }));
+
+    // Color scale
+    var colorScale = d3.scaleLinear().domain([-1, 0, 1]).range(['#f87171', '#9aa0a6', '#34d399']);
+
+    // Arrows
+    svg.append('defs').selectAll('marker')
+        .data(['arrow-blue']).enter().append('marker')
+        .attr('id', 'arrow-blue').attr('viewBox', '0 -5 10 10')
+        .attr('refX', 22).attr('refY', 0).attr('markerWidth', 6).attr('markerHeight', 6)
+        .attr('orient', 'auto')
+        .append('path').attr('d', 'M0,-5L10,0L0,5').attr('fill', '#4a9eff');
+
+    // Force simulation
+    var simulation = d3.forceSimulation(nodes)
+        .force('link', d3.forceLink(edges).id(function(d) { return d.id; }).distance(function(d) { return 100 / (d.attention + 0.1); }))
+        .force('charge', d3.forceManyBody().strength(function(d) { return -150 * (d.heat + 0.3); }))
+        .force('center', d3.forceCenter(width/2, height/2))
+        .force('collide', d3.forceCollide(20));
+
+    // Draw edges
+    var link = g.append('g').selectAll('line')
+        .data(edges).enter().append('line')
+        .attr('stroke', '#4a9eff').attr('stroke-opacity', 0.4)
+        .attr('stroke-width', function(d) { return d.attention * 4; })
+        .attr('marker-end', 'url(#arrow-blue)');
+
+    // Draw nodes
+    var node = g.append('g').selectAll('circle')
+        .data(nodes).enter().append('circle')
+        .attr('r', function(d) { return 8 + d.heat * 15; })
+        .attr('fill', function(d) { return colorScale(d.sentiment); })
+        .attr('stroke', function(d) { return d.isCenter ? '#fb923c' : 'transparent'; })
+        .attr('stroke-width', function(d) { return d.isCenter ? 3 : 0; })
+        .style('cursor', 'pointer')
+        .on('click', function(_, d) { if (!d.isCenter) location.href = '/quant/stock/' + d.id; });
+
+    // Labels
+    var label = g.append('g').selectAll('text')
+        .data(nodes).enter().append('text')
+        .text(function(d) { return d.name; })
+        .attr('font-size', 11).attr('fill', '#9aa0a6')
+        .attr('text-anchor', 'middle').attr('dy', function(d) { return -14 - d.heat * 15; });
+
+    // Edge labels
+    var edgeLabel = g.append('g').selectAll('text')
+        .data(edges).enter().append('text')
+        .text(function(d) { return 'attn:' + d.attention.toFixed(2); })
+        .attr('font-size', 9).attr('fill', '#5f6368').attr('text-anchor', 'middle');
+
+    simulation.on('tick', function() {
+        link.attr('x1', function(d) { return d.source.x; })
+            .attr('y1', function(d) { return d.source.y; })
+            .attr('x2', function(d) { return d.target.x; })
+            .attr('y2', function(d) { return d.target.y; });
+        node.attr('cx', function(d) { return d.x; }).attr('cy', function(d) { return d.y; });
+        label.attr('x', function(d) { return d.x; }).attr('y', function(d) { return d.y; });
+        edgeLabel.attr('x', function(d) { return (d.source.x + d.target.x) / 2; })
+            .attr('y', function(d) { return (d.source.y + d.target.y) / 2; });
+    });
+})();
+</script>
+{% endblock %}

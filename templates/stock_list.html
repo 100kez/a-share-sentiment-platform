@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}个股透视{% endblock %}
+{% block header %}📈 个股透视{% endblock %}
+
+{% block content %}
+
+<div>
+    <input type="text" class="search-box" placeholder="🔍 搜索股票代码或名称（如：300308、中际旭创）..."
+           value="{{ query }}"
+           onkeyup="if(event.key==='Enter'){location.href='/stock?q='+encodeURIComponent(this.value)}">
+</div>
+
+<div class="card">
+    <table class="data-table">
+        <thead>
+            <tr><th>代码</th><th>名称</th><th>所属板块</th><th>概念标签</th><th>操作</th></tr>
+        </thead>
+        <tbody>
+            {% for s in stocks %}
+            <tr>
+                <td><code style="color:var(--accent-teal);">{{ s.code }}</code></td>
+                <td><b>{{ s.name }}</b></td>
+                <td><a href="/quant/sector/{{ s.sector }}">{{ s.sector }}</a></td>
+                <td>
+                    {% for t in s.tags %}
+                    <span class="kw-tag" style="font-size:10px;padding:2px 6px;">{{ t }}</span>
+                    {% endfor %}
+                </td>
+                <td><a href="/quant/stock/{{ s.code }}" class="badge badge-up" style="text-decoration:none;">📊 查看详情</a></td>
+            </tr>
+            {% endfor %}
+            {% if not stocks %}
+            <tr><td colspan="5" style="text-align:center;padding:40px;color:var(--text-muted);">
+                未找到匹配 "{{ query }}" 的股票
+            </td></tr>
+            {% endif %}
+        </tbody>
+    </table>
+</div>
+
+{% endblock %}

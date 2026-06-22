@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}板块分析{% endblock %}
+{% block header %}📂 板块排行{% endblock %}
+
+{% block content %}
+
+<div class="toolbar">
+    <span style="font-size:13px;color:var(--text-muted);">排序方式：</span>
+    <a href="/sector?sort=heat"><button class="{% if current_sort == 'heat' %}active{% endif %}">🔥 按热度</button></a>
+    <a href="/sector?sort=momentum"><button class="{% if current_sort == 'momentum' %}active{% endif %}">📈 按情绪改善</button></a>
+    <a href="/sector?sort=ird"><button class="{% if current_sort == 'ird' %}active{% endif %}">⚡ 按分歧度</button></a>
+</div>
+
+<div class="card">
+    <table class="data-table">
+        <thead>
+            <tr>
+                <th>排名</th><th>板块</th><th>描述</th><th>热度分</th><th>情绪动量</th><th>IRD</th><th>热度</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for s in sector_list %}
+            <tr>
+                <td><b>{{ s.rank }}</b></td>
+                <td><a href="/quant/sector/{{ s.code }}">{{ s.name }}</a></td>
+                <td style="font-size:12px;color:var(--text-muted);">{{ s.desc }}</td>
+                <td><b>{{ "%.2f"|format(s.heat_score) }}</b></td>
+                <td class="{% if s.sentiment_momentum > 5 %}text-green{% elif s.sentiment_momentum < -5 %}text-red{% endif %}">
+                    {{ "%+.1f"|format(s.sentiment_momentum) }}
+                </td>
+                <td>{{ "%.2f"|format(s.ird) }}</td>
+                <td>
+                    <span class="heat-bar" style="width:{{ s.heat_score * 100 }}px;"></span>
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+
+{% endblock %}

@@ -1,0 +1,194 @@
+{% extends "base.html" %}
+{% block title %}情绪传播图 — 可视化分析{% endblock %}
+{% block header %}🔗 情绪传播图{% endblock %}
+
+{% block content %}
+
+<!-- Controls -->
+<div class="toolbar">
+    <span style="font-size:13px;color:var(--text-muted);">选择板块：</span>
+    <select id="sectorSelect" onchange="location.href='/quant/propagation?sector_code='+this.value">
+        {% for s in sectors %}
+        <option value="{{ s.code }}" {% if s.code == current_sector %}selected{% endif %}>{{ s.name }}</option>
+        {% endfor %}
+    </select>
+    <button onclick="resetZoom()" style="margin-left:auto;">🔄 重置视图</button>
+    <span style="font-size:11px;color:var(--text-muted);margin-left:12px;">
+        节点大小=情绪热度 · 颜色=情绪方向(红空绿多) · 边粗细=Attention权重
+    </span>
+</div>
+
+<!-- Force Graph -->
+<div id="force-graph"></div>
+
+<!-- Bottom panels -->
+<div class="two-col" style="margin-top:24px;">
+    <!-- Propagation Paths -->
+    <div class="card">
+        <div class="card-header">📡 传播路径分析</div>
+        <div style="font-size:13px;">
+            <div style="margin-bottom:12px;">
+                <b style="color:var(--accent-orange);">情绪源头：</b>
+                {% for p in graph.propagation_paths %}
+                <div style="margin:4px 0; padding:6px 10px; background:var(--bg-primary); border-radius:4px;">
+                    {{ loop.index }}. {{ p.source }} → <span style="color:var(--accent-blue);">{{ p.to }}</span>
+                </div>
+                {% endfor %}
+            </div>
+            <div>
+                <b style="color:var(--accent-teal);">平均传播延迟：</b> {{ graph.avg_propagation_delay }}
+            </div>
+        </div>
+    </div>
+
+    <!-- Key Nodes -->
+    <div class="card">
+        <div class="card-header">⭐ 关键节点</div>
+        <table class="data-table">
+            <thead><tr><th>类型</th><th>节点</th><th>指标</th></tr></thead>
+            <tbody>
+                <tr style="background:var(--bg-primary);"><td colspan="3" style="color:var(--accent-teal); font-weight:600;">桥梁节点（高 Betweenness）</td></tr>
+                {% for b in graph.bridge_nodes %}
+                <tr><td></td><td>{{ b.name }}</td><td>中介中心度 {{ "%.2f"|format(b.betweenness) }}</td></tr>
+                {% endfor %}
+                <tr style="background:var(--bg-primary);"><td colspan="3" style="color:var(--accent-purple); font-weight:600;">情绪汇聚节点（高 In-Degree）</td></tr>
+                {% for s in graph.sink_nodes %}
+                <tr><td></td><td>{{ s.name }}</td><td>入度 {{ s.in_degree }}</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+
+{% endblock %}
+
+{% block scripts %}
+<script>
+// ── D3 Force-Directed Graph ──
+(function() {
+    var nodes = [
+        {% for n in graph.nodes %}
+        { id: '{{ n.code }}', name: '{{ n.name }}', sector: '{{ n.sector }}', heat: {{ n.heat }}, sentiment: {{ n.sentiment }}, isFlash: {{ 'true' if n.is_flash else 'false' }} },
+        {% endfor %}
+    ];
+    var edges = [
+        {% for e in graph.edges %}
+        { source: '{{ e.source }}', target: '{{ e.target }}', attention: {{ e.attention }}, direction: '{{ e.direction }}', type: '{{ e.edge_type }}' },
+        {% endfor %}
+    ];
+
+    var container = document.getElementById('force-graph');
+    var width = container.clientWidth;
+    var height = 600;
+
+    var svg = d3.select('#force-graph').append('svg')
+        .attr('width', width).attr('height', height);
+    var g = svg.append('g');
+
+    // Zoom
+    var zoom = d3.zoom().scaleExtent([0.2, 4]).on('zoom', function(e) { g.attr('transform', e.transform); });
+    svg.call(zoom);
+
+    // Reset zoom button
+    window.resetZoom = function() { svg.transition().duration(500).call(zoom.transform, d3.zoomIdentity); };
+
+    // Color scale: sentiment
+    var sentColor = d3.scaleLinear().domain([-1, 0, 1]).range(['#f87171', '#9aa0a6', '#34d399']);
+
+    // Edge color: attention
+    var edgeColor = d3.scaleLinear().domain([0, 1]).range(['#2a2d3a', '#4a9eff']);
+
+    // Arrow markers
+    svg.append('defs').selectAll('marker')
+        .data(['arrow']).enter().append('marker')
+        .attr('id', 'arrow').attr('viewBox', '0 -5 10 10')
+        .attr('refX', 22).attr('refY', 0).attr('markerWidth', 5).attr('markerHeight', 5)
+        .attr('orient', 'auto')
+        .append('path').attr('d', 'M0,-5L10,0L0,5').attr('fill', '#4a9eff');
+
+    // Drag
+    var drag = d3.drag()
+        .on('start', function(event, d) { if (!event.active) simulation.alphaTarget(0.3).restart(); d.fx = d.x; d.fy = d.y; })
+        .on('drag', function(event, d) { d.fx = event.x; d.fy = event.y; })
+        .on('end', function(event, d) { if (!event.active) simulation.alphaTarget(0); d.fx = null; d.fy = null; });
+
+    // Force simulation
+    var simulation = d3.forceSimulation(nodes)
+        .force('link', d3.forceLink(edges).id(function(d) { return d.id; })
+            .distance(function(d) { return 40 / (d.attention + 0.15); })
+            .strength(function(d) { return d.attention; }))
+        .force('charge', d3.forceManyBody().strength(function(d) { return -60 * (d.heat + 0.5); }))
+        .force('center', d3.forceCenter(width/2, height/2))
+        .force('collide', d3.forceCollide(function(d) { return 6 + d.heat * 18; }));
+
+    // Draw edges
+    var link = g.append('g').selectAll('line')
+        .data(edges).enter().append('line')
+        .attr('stroke', function(d) { return edgeColor(d.attention); })
+        .attr('stroke-opacity', 0.5).attr('stroke-width', function(d) { return d.attention * 5; })
+        .attr('marker-end', 'url(#arrow)')
+        .on('mouseover', function(_, d) {
+            d3.select(this).attr('stroke-opacity', 1).attr('stroke-width', d.attention * 8);
+        })
+        .on('mouseout', function(_, d) {
+            d3.select(this).attr('stroke-opacity', 0.5).attr('stroke-width', d.attention * 5);
+        });
+
+    // Draw nodes
+    var node = g.append('g').selectAll('circle')
+        .data(nodes).enter().append('circle')
+        .attr('r', function(d) { return 6 + d.heat * 16; })
+        .attr('fill', function(d) { return sentColor(d.sentiment); })
+        .attr('stroke', function(d) { return d.isFlash ? '#fb923c' : 'transparent'; })
+        .attr('stroke-width', function(d) { return d.isFlash ? 3 : 1; })
+        .attr('stroke-opacity', function(d) { return d.isFlash ? 1 : 0.3; })
+        .attr('data-code', function(d) { return d.code; })
+        .style('cursor', 'pointer')
+        .call(drag)
+        .on('click', function(_, d) { location.href = '/quant/stock/' + d.id; })
+        .on('mouseover', function(_, d) {
+            // Highlight neighbors
+            var neighbors = new Set();
+            edges.forEach(function(e) {
+                if (e.source.id === d.id) neighbors.add(e.target.id);
+                if (e.target.id === d.id) neighbors.add(e.source.id);
+            });
+            node.attr('opacity', function(n) { return n.id === d.id || neighbors.has(n.id) ? 1 : 0.2; });
+            link.attr('opacity', function(l) { return l.source.id === d.id || l.target.id === d.id ? 1 : 0.05; });
+        })
+        .on('mouseout', function() {
+            node.attr('opacity', 1);
+            link.attr('opacity', 1);
+        });
+
+    // Labels
+    var label = g.append('g').selectAll('text')
+        .data(nodes).enter().append('text')
+        .text(function(d) { return d.name; })
+        .attr('font-size', function(d) { return 9 + d.heat * 4; })
+        .attr('fill', '#9aa0a6').attr('text-anchor', 'middle')
+        .attr('dy', function(d) { return -14 - d.heat * 16; })
+        .style('pointer-events', 'none');
+
+    // Flash animation for hot nodes
+    function flashNodes() {
+        node.filter(function(d) { return d.isFlash; })
+            .transition().duration(800)
+            .attr('stroke-opacity', 0.2)
+            .transition().duration(800)
+            .attr('stroke-opacity', 1)
+            .on('end', flashNodes);
+    }
+    flashNodes();
+
+    simulation.on('tick', function() {
+        link.attr('x1', function(d) { return d.source.x; })
+            .attr('y1', function(d) { return d.source.y; })
+            .attr('x2', function(d) { return d.target.x; })
+            .attr('y2', function(d) { return d.target.y; });
+        node.attr('cx', function(d) { return d.x; }).attr('cy', function(d) { return d.y; });
+        label.attr('x', function(d) { return d.x; }).attr('y', function(d) { return d.y; });
+    });
+})();
+</script>
+{% endblock %}
